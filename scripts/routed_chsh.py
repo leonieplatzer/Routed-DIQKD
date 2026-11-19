@@ -362,7 +362,7 @@ def get_levels_manually():
     level3 = [u*v*w for u in level1 for v in level1 for w in level1]
     level4 = [u*v*w*x for u in level1 for v in level1 for w in level1 for x in level1]
 
-    return level1+level2 
+    return level1+level2
 
 def get_keyrate_for_q(q, momentequality_constraints,etaBL):
     """
@@ -381,23 +381,38 @@ def get_keyrate_for_q(q, momentequality_constraints,etaBL):
         return ent, err, keyrate
 
 def compute_keyrate(etaBL):
-    """
-    Computes the keyrate for a given detection efficiency of Bob.
-    """
 
-    p_obs = get_p_obs(pchsh, pbb84, etaA, etaBS, etaBL,Alice_bins_for_test_rounds,BobS_bins_for_test_rounds,BobL_bins_for_test_rounds) 
+    t0 = time.perf_counter()
+
+    p_obs = get_p_obs(pchsh, pbb84, etaA, etaBS, etaBL,
+                      Alice_bins_for_test_rounds,
+                      BobS_bins_for_test_rounds,
+                      BobL_bins_for_test_rounds)
+
+    t1 = time.perf_counter()
+    print(f"get_p_obs: {t1-t0:.2f} s")
+
     momentequality_constraints = score_constraints(P, p_obs)
 
-    #If we use noisy pre-processing, optimise over q
+    t2 = time.perf_counter()
+    print(f"score_constraints: {t2-t1:.2f} s")
+
     if noisy_preprocessing == True:
-        res = minimize_scalar(get_keyrate_for_q, bounds = (0,0.5),  args = (momentequality_constraints, etaBL), method='bounded', options={'disp': True})
-        keyrate = -res.fun ; q = res.x
-        return etaBL, keyrate, q
-    
-    else:
-        ent, err, keyrate = get_keyrate_for_q(0, momentequality_constraints, etaBL); q = 0 ##without preprocessing
+        res = minimize_scalar(
+            get_keyrate_for_q,
+            bounds=(0, 0.5),
+            args=(momentequality_constraints, etaBL),
+            method='bounded',
+            options={'disp': True}
+        )
+        keyrate = -res.fun
+        q = res.x
         return etaBL, keyrate, q
 
+    else:
+        ent, err, keyrate = get_keyrate_for_q(0, momentequality_constraints, etaBL)
+        q = 0
+        return etaBL, keyrate, q
 """
 Now we start with setting up the ncpol2sdpa computations
 """
@@ -410,9 +425,16 @@ from sympy.physics.quantum.dagger import Dagger
 import chaospy
 import matplotlib.pyplot as plt
 import datetime
+import traceback
+import time
 
 
+print("NumPy:", np.__version__)
+#print("Matplotlib:", matplotlib.__version__)
+print("QuTiP:", qtp.__version__)
+#print("CVXPY solvers:", cp.installed_solvers())
 
+# simulation parameters
 nA = 2; nB = 2; nX = 2; nY = 2
 visibility = 0.99
 BobL_bins_for_key_generation = False
@@ -448,6 +470,8 @@ if BobS_bins_for_test_rounds == True and BobL_bins_for_test_rounds == False:
 if BobS_bins_for_test_rounds == False and BobL_bins_for_test_rounds == False:
     B_config = [nB+1,nB+1,nB+1,nB+1]
 
+
+
 P = ncp.Probability(A_config , B_config)
 Z = ncp.generate_operators('Z', A_config[0], hermitian=False)
 
@@ -459,15 +483,34 @@ ops = ncp.flatten([P.get_all_operators(),Z])        # Base monomials involved in
 
 obj = objective(1,0)    # Placeholder objective function
 
+t0 = time.perf_counter()
+
 p_obs = get_p_obs(pchsh,pbb84,1,1,1,Alice_bins_for_test_rounds,BobS_bins_for_test_rounds,BobL_bins_for_test_rounds) #placeholder p_obs
+t1 = time.perf_counter()
+print(f"get_p_obs: {t1-t0:.3f} s")
+
 placeholder_moment_inequality_constraints = [T[0]-z*Dagger(z) for z in Z]+[T[0]-Dagger(z)*z for z in Z]
+t2 = time.perf_counter()
+print(f"Moment inequalities: {t2-t1:.3f} s")
+
 sdp = ncp.SdpRelaxation(ops, verbose = False, normalized=True)
+t3 = time.perf_counter()
+print(f"SdpRelaxation initialization: {t3-t2:.3f} s")
+
+moment_equalities = score_constraints(P, p_obs)
+t4 = time.perf_counter()
+print(f"score_constraints: {t4-t3:.3f} s")
+
 sdp.get_relaxation(level = 2,
-                    momentequalities = score_constraints(P, p_obs),
+                    momentequalities = moment_equalities,
                     momentinequalities = placeholder_moment_inequality_constraints,
                     objective = obj,
                     substitutions = substitutions,
                     extramonomials = extra_monos)
+
+t5 = time.perf_counter()
+print(f"get_relaxation: {t5-t4:.3f} s")
+print(f"Total: {t5-t0:.3f} s")
 
 start_time = datetime.datetime.now(); print(start_time)
 
@@ -477,22 +520,23 @@ etaAs = [0.96,0.94]
 etaAs.reverse()
 for etaA in etaAs:
     etaBS = etaA; 
-    etaBLs = np.arange(0.5,0.74,0.05).tolist() + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
+    etaBLs = np.arange(0.5,0.75,0.05).tolist() + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
     etaBLs.reverse()
     outputs = []
     for etaBL in etaBLs:
         try:
             etaBL_, keyrate_, q_ = compute_keyrate(etaBL)
-            outputs = outputs + [[etaBL_, keyrate_, q_]]
+            outputs.append([etaBL_, keyrate_, q_])
             print("The key-rate for (etaA,etaBL) = ", (etaA,etaBL), " is ", keyrate_)
             if keyrate_ < 0:
                 break
-        except:
+        except Exception:
+            traceback.print_exc()
             print("Error in computing keyrate for etaA = ", etaA, "and etaBL = ", etaBL)
             pass
 
     ### Save the outputs to a file
-    np.savetxt('chsh_bin_vis_0.99_etaA_'+str(etaA)+'.txt', outputs)    
+    np.savetxt('chsh_bin_vis_'+str(visibility)+'_etaA_'+str(etaA)+'.txt', outputs)    
 
 
     outputs_of_outputs.append([[outputs]+[etaA]])
