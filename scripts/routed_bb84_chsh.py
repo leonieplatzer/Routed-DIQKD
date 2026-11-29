@@ -530,7 +530,7 @@ for etaA in etaAs:
             pass
  
     ### Save the outputs to a file
-    np.savetxt('chsh_bb84_bin_vis_1_etaA'+str(etaA)+'.txt', outputs)    
+    np.savetxt('chsh_bb84_bin_vis_'+str(visibility)+'_etaA'+str(etaA)+'.txt', outputs)    
 
     print("etaS = ", etaA)
     end_time = datetime.datetime.now()

@@ -82,15 +82,24 @@ def compute_entropy(SDP, q, momentequality_constraints):
 
         # Get the k-th objective function
         new_objective = objective(T[k], q)
+
         if T[k]!=1:
             a_i = 3/2 * max(1/T[k] , 1/(1-T[k]))
             moment_inequality_constraints = [a_i-z*Dagger(z) for z in Z]+[a_i-Dagger(z)*z for z in Z]
         else:
+            print("no moment ineq constraints")
             moment_inequality_constraints = []
 
         SDP.set_objective(new_objective)
         SDP.process_constraints(momentequalities=momentequality_constraints,momentinequalities=moment_inequality_constraints)
-        SDP.solve()
+        t0 = time.perf_counter()
+        SDP.solve(solver=cp.SCS)
+        t1 = time.perf_counter()
+        wall_time = t1 - t0
+        print(f"Wall time: {wall_time:.2f}s")
+        # print(f"Solver time: {SDP.solver_stats.solve_time:.2f}s")
+        # print(f"Setup time: {SDP.solver_stats.setup_time:.2f}s")
+        # print(f"Iterations: {SDP.solver_stats.num_iters}")
 
         if SDP.status == 'optimal':
             # 1 contributes to the constant term
@@ -371,9 +380,13 @@ def get_keyrate_for_q(q, momentequality_constraints,etaBL):
         q       --  noisy preprocessing probabilyty
         etaBL   --  detection efficiency of faraway Bob
     """
-
+    t0 = time.perf_counter()
     ent = compute_entropy(sdp,q,momentequality_constraints)
+    t1 = time.perf_counter()
+    print(f"compute entropy took {t1 - t0:.2f} seconds")
+
     err = HAgB(MA , phip, etaA, etaBL, q)
+
     keyrate = ent - err
     if noisy_preprocessing == True:
         return -keyrate    
@@ -381,38 +394,23 @@ def get_keyrate_for_q(q, momentequality_constraints,etaBL):
         return ent, err, keyrate
 
 def compute_keyrate(etaBL):
+    """
+    Computes the keyrate for a given detection efficiency of Bob.
+    """
 
-    t0 = time.perf_counter()
-
-    p_obs = get_p_obs(pchsh, pbb84, etaA, etaBS, etaBL,
-                      Alice_bins_for_test_rounds,
-                      BobS_bins_for_test_rounds,
-                      BobL_bins_for_test_rounds)
-
-    t1 = time.perf_counter()
-    print(f"get_p_obs: {t1-t0:.2f} s")
-
+    p_obs = get_p_obs(pchsh, pbb84, etaA, etaBS, etaBL,Alice_bins_for_test_rounds,BobS_bins_for_test_rounds,BobL_bins_for_test_rounds) 
     momentequality_constraints = score_constraints(P, p_obs)
 
-    t2 = time.perf_counter()
-    print(f"score_constraints: {t2-t1:.2f} s")
-
+    #If we use noisy pre-processing, optimise over q
     if noisy_preprocessing == True:
-        res = minimize_scalar(
-            get_keyrate_for_q,
-            bounds=(0, 0.5),
-            args=(momentequality_constraints, etaBL),
-            method='bounded',
-            options={'disp': True}
-        )
-        keyrate = -res.fun
-        q = res.x
+        res = minimize_scalar(get_keyrate_for_q, bounds = (0,0.5),  args = (momentequality_constraints, etaBL), method='bounded', options={'disp': True})
+        keyrate = -res.fun ; q = res.x
+        return etaBL, keyrate, q
+    
+    else:
+        ent, err, keyrate = get_keyrate_for_q(0, momentequality_constraints, etaBL); q = 0 ##without preprocessing
         return etaBL, keyrate, q
 
-    else:
-        ent, err, keyrate = get_keyrate_for_q(0, momentequality_constraints, etaBL)
-        q = 0
-        return etaBL, keyrate, q
 """
 Now we start with setting up the ncpol2sdpa computations
 """
@@ -427,27 +425,28 @@ import matplotlib.pyplot as plt
 import datetime
 import traceback
 import time
+import cvxpy as cp
 
+# print("#"*20+" Packages & Versions "+"#"*20)
+# print("NumPy:", np.__version__)
+# print("QuTiP:", qtp.__version__)
+# print("CVXPY solvers:", cp.installed_solvers())
+# print("#"*61)
 
-print("NumPy:", np.__version__)
-#print("Matplotlib:", matplotlib.__version__)
-print("QuTiP:", qtp.__version__)
-#print("CVXPY solvers:", cp.installed_solvers())
-
-# simulation parameters
+# simulation parameters - can i change nB ? what is nB? shouldnt it be 3 for chsh?
 nA = 2; nB = 2; nX = 2; nY = 2
-visibility = 0.99
+visibility = 1
 BobL_bins_for_key_generation = False
 
 Alice_bins_for_test_rounds = True
 BobS_bins_for_test_rounds = True
 BobL_bins_for_test_rounds = True
 
-noisy_preprocessing = False ##optimize over noisy preprocessing
+noisy_preprocessing = True ##optimize over noisy preprocessing
 phip, MA, MB = get_qm_implementation()
 pchsh, pbb84 = get_p_ideal(phip,MA,MB)
 
-M = 6                           # Number of nodes / 2 in gaussian quadrature
+M = 6                        # Number of nodes / 2 in gaussian quadrature --8 didnt work?
 T, W = generate_quadrature(M)      # Nodes, weights of quadrature
 KEEP_M = False                      # Optimizing mth objective function?
 
@@ -480,27 +479,14 @@ extra_monos = get_extra_monomials()    # extra monomials
 
 
 ops = ncp.flatten([P.get_all_operators(),Z])        # Base monomials involved in problem
-
 obj = objective(1,0)    # Placeholder objective function
-
-t0 = time.perf_counter()
-
 p_obs = get_p_obs(pchsh,pbb84,1,1,1,Alice_bins_for_test_rounds,BobS_bins_for_test_rounds,BobL_bins_for_test_rounds) #placeholder p_obs
-t1 = time.perf_counter()
-print(f"get_p_obs: {t1-t0:.3f} s")
-
 placeholder_moment_inequality_constraints = [T[0]-z*Dagger(z) for z in Z]+[T[0]-Dagger(z)*z for z in Z]
-t2 = time.perf_counter()
-print(f"Moment inequalities: {t2-t1:.3f} s")
-
 sdp = ncp.SdpRelaxation(ops, verbose = False, normalized=True)
-t3 = time.perf_counter()
-print(f"SdpRelaxation initialization: {t3-t2:.3f} s")
-
 moment_equalities = score_constraints(P, p_obs)
-t4 = time.perf_counter()
-print(f"score_constraints: {t4-t3:.3f} s")
 
+
+# takes 70s roughly 
 sdp.get_relaxation(level = 2,
                     momentequalities = moment_equalities,
                     momentinequalities = placeholder_moment_inequality_constraints,
@@ -508,24 +494,24 @@ sdp.get_relaxation(level = 2,
                     substitutions = substitutions,
                     extramonomials = extra_monos)
 
-t5 = time.perf_counter()
-print(f"get_relaxation: {t5-t4:.3f} s")
-print(f"Total: {t5-t0:.3f} s")
-
 start_time = datetime.datetime.now(); print(start_time)
 
 
 outputs_of_outputs = []
-etaAs = [0.96,0.94]
+etaAs = [0.99, 0.98, 0.96, 0.94]
 etaAs.reverse()
 for etaA in etaAs:
     etaBS = etaA; 
-    etaBLs = np.arange(0.5,0.75,0.05).tolist() + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
+    etaBLs = np.arange(0.5, 1, 0.1).tolist()
+    #np.arange(0.5,0.75,0.05).tolist() + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
     etaBLs.reverse()
     outputs = []
     for etaBL in etaBLs:
         try:
+            t0 = time.perf_counter()
             etaBL_, keyrate_, q_ = compute_keyrate(etaBL)
+            t1 = time.perf_counter()
+            print(f"compute_keyrate took {t1 - t0:.2f} seconds")
             outputs.append([etaBL_, keyrate_, q_])
             print("The key-rate for (etaA,etaBL) = ", (etaA,etaBL), " is ", keyrate_)
             if keyrate_ < 0:
@@ -536,10 +522,10 @@ for etaA in etaAs:
             pass
 
     ### Save the outputs to a file
-    np.savetxt('chsh_bin_vis_'+str(visibility)+'_etaA_'+str(etaA)+'.txt', outputs)    
+    np.savetxt('chsh_bin_vis_'+str(visibility)+'_etaA_'+str(etaA)+'_noisyprep.txt', outputs)    
 
 
-    outputs_of_outputs.append([[outputs]+[etaA]])
+    outputs_of_outputs.append([outputs, etaA])
     #### Sort the data for plotting
     etaBLs = []
     keyrates = []
@@ -550,10 +536,11 @@ for etaA in etaAs:
         etaBLs.append(i[0])
         keyrates.append(i[1])
         qs.append(i[2])
-        #print("The key-rate for etaBL = ", i[0], " is ", i[1])
-        if noisy_preprocessing == False:
-            ents.append(i[3])
-            errs.append(i[4])
+        print("The key-rate for etaBL = ", i[0], " is ", i[1])
+        # these values aren't given to the output ??
+        # if noisy_preprocessing == False:
+        #     ents.append(i[3])
+        #     errs.append(i[4])
 
 
     plt.grid(color='r', linestyle='-', linewidth=1)

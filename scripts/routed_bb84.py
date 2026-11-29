@@ -413,7 +413,7 @@ import datetime
 
 
 nA = 2; nB = 2; nX = 2; nY = 2
-visibility = 0.99
+visibility = 1
 BobL_bins_for_key_generation = False
 
 Alice_bins_for_test_rounds = True
@@ -460,7 +460,7 @@ obj = objective(1,0)    # Placeholder objective function
 
 p_obs = get_p_obs(pchsh,pbb84,1,1,1,Alice_bins_for_test_rounds,BobS_bins_for_test_rounds,BobL_bins_for_test_rounds) #placeholder p_obs
 placeholder_moment_inequality_constraints = [T[0]-z*Dagger(z) for z in Z]+[T[0]-Dagger(z)*z for z in Z]
-sdp = ncp.SdpRelaxation(ops, verbose = True, normalized=True)
+sdp = ncp.SdpRelaxation(ops, normalized=True) #verbose = True
 sdp.get_relaxation(level = 2,
                     momentequalities = score_constraints(P, p_obs),
                     momentinequalities = placeholder_moment_inequality_constraints,
@@ -472,11 +472,12 @@ start_time = datetime.datetime.now(); print(start_time)
 
 
 outputs_of_outputs = []
-etaAs = [0.96]
+etaAs = [0.99, 0.98, 0.96, 0.94]
 etaAs.reverse()
 for etaA in etaAs:
     etaBS = etaA; 
-    etaBLs = np.arange(0.5,0.96,0.015).tolist()[:-1] + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
+    etaBLs = np.arange(0.5, 1, 0.05).tolist()
+    #np.arange(0.5,0.96,0.015).tolist()[:-1] + np.linspace(0.96,0.99,8).tolist()[:-1] + np.linspace(0.99,0.999999,3).tolist()
     etaBLs.reverse()
     outputs = []
     for etaBL in etaBLs:
@@ -491,7 +492,7 @@ for etaA in etaAs:
             pass
 
     ### Save the outputs to a file
-    np.savetxt('bb84_bin_vis_0.99_etaA_'+str(etaA)+'.txt', outputs)    
+    np.savetxt('bb84_bin_vis_'+str(visibility)+'_etaA_'+str(etaA)+'.txt', outputs)    
 
 
     outputs_of_outputs.append([[outputs]+[etaA]])
@@ -506,9 +507,9 @@ for etaA in etaAs:
         keyrates.append(i[1])
         qs.append(i[2])
         #print("The key-rate for etaBL = ", i[0], " is ", i[1])
-        if noisy_preprocessing == False:
-            ents.append(i[3])
-            errs.append(i[4])
+        # if noisy_preprocessing == False:
+        #     ents.append(i[3])
+        #     errs.append(i[4])
 
 
     plt.grid(color='r', linestyle='-', linewidth=1)
